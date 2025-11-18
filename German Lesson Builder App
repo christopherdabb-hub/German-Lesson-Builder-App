@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>German Lesson Builder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Changed font to Arial/Helvetica Neue for better German character support and readability */
+        body { font-family: 'Arial', 'Helvetica Neue', sans-serif; background-color: #f4f6f8; }
+        .card { background-color: white; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05); }
+        .btn-primary {
+            transition: all 0.15s ease-in-out;
+            background-color: #004d9c; /* German Blue */
+            color: white;
+        }
+        .btn-primary:hover { background-color: #003366; }
+        .loading-spinner { border-top-color: #004d9c; }
+        /* Style for pre-wrap to ensure LLM line breaks are respected */
+        .whitespace-pre-wrap { white-space: pre-wrap; }
+    </style>
+    <script>
+        // --- Gemini API Configuration and Utility Functions ---
+        const apiKey = ""; // API Key is provided by the environment
+        const model = "gemini-2.5-flash-preview-09-2025";
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+        // --- UPDATED SYSTEM PROMPT WITH CRITICAL RULE FOR 10+ EXAMPLES AND NEW A1/A2 BUILDER INSTRUCTIONS ---
+        const systemPrompt = `Act as a German language teaching assistant. Your task is to analyze the provided German text or topic and transform it into a specific language exercise format. You MUST return a single JSON object.
+
+        Exercise Logic:
+        
+        // --- Activity Types Requiring 10+ Examples ---
+        - Missing Letters: Select **at least 10** different words from the text and replace some letters with underscores, focusing on common spelling or inflection points. Present each word on a new line.
+
+        - Sentence Scramble: Select **at least 10 sentences/examples** from the input text. Break each selected sentence into a list of words or phrases that the user must re-order to form the original sentence. Format clearly using numbered lists in the 'activity' field and the fully correct sentences in the 'solution' field.
+
+        - Translation (German to English): Select **at least 10 sentences/examples** from the input text and list them for translation into English. Format clearly using a numbered list. The 'solution' field must contain the correct English translations corresponding to the numbered German sentences.
+
+        - Sentence Builder: Select **at least 10 sentences/examples** from the input text. Break each selected sentence into logical parts/cards (e.g., Subject, Verb, Object/Phrase) that the user must arrange. Format clearly using numbered lists of parts for each sentence in the 'activity' field and the original sentences in the 'solution' field.
+
+        - Word Gap Fill & Chunk Gap Fill: Replace key words or phrases with '___'. Ensure the 'activity' field includes a separate section labeled "Word Bank:" and the 'solution' field includes "Answer Key:".
+        
+        // --- New A1/A2 Text Builder Activities (ORDER UPDATED) ---
+        - A1 Text Builder: Generate a new, continuous German text (around 5-7 sentences) on the input topic, strictly using A1 vocabulary (simple SVO structure, present tense, simple conjunctions like 'und', 'aber'). The 'activity' field MUST contain three clear sections in this exact order: 1) "## Key Vocabulary" (list of 5-8 German words with English translations, each on a new line), 2) "## German Text" (the new story), and 3) "## Comprehension Questions" (**5** level-appropriate questions based on the text, in German).
+        
+        - A2 Text Builder: Generate a new, continuous German text (around 7-10 sentences) on the input topic, using A2 vocabulary (past tense, relative clauses, common subordinating conjunctions like 'weil', 'dass'). The 'activity' field MUST contain three clear sections in this exact order: 1) "## Key Vocabulary" (list of 6-10 German words with English translations, each on a new line), 2) "## German Text" (the new story), and 3) "## Comprehension Questions" (**5** level-appropriate questions based on the text, in German).
+
+        // --- Critical Formatting ---
+        - For all Gap Fill activities, ensure gapped sentences are on a new line.
+        - For A1/A2 Text Builders, the 'solution' field MUST contain only the answers to the comprehension questions, formatted clearly as a numbered list.
+        - If the input text has fewer than 10 sentences for the list-based activities, use all available sentences.
+        - Use Markdown for formatting (bold, lists, headings) within the string fields to enhance clarity.
+        `;
+
+        const jsonSchema = {
+            type: "OBJECT",
+            properties: {
+                "activity": {
+                    "type": "STRING",
+                    "description": "The generated German language exercise, formatted clearly with placeholders, lists, and required sections (like Word Bank or Vocabulary/Questions)."
+                },
+                "solution": {
+                    "type": "STRING",
+                    "description": "The complete and correct solution to the activity, typically the Answer Key or the answers to the comprehension questions."
+                },
+                "instructions": {
+                    "type": "STRING",
+                    "description": "Brief German or English instructions for the student on how to complete the activity."
+                }
+            },
+            required: ["activity", "solution", "instructions"]
+        };
+
+        // --- PRESET TOPICS (Original 37 + New IB Themes) ---
+        const presetTopics = {
+            // Level 1: Basics
+            '1. Greetings (EPI register routine)': 'Guten Tag! Herzlich willkommen. Wie geht es Ihnen heute? Ich hoffe, Sie hatten eine gute Woche. Mir geht es sehr gut, danke der Nachfrage. Und wie fühlen Sie sich? Es freut mich, Sie zu sehen. Schön, Sie kennenzulernen. Haben Sie gut geschlafen? Ich bin ein bisschen müde, aber es geht. Wie war Ihre Reise hierher? Möchten Sie einen Kaffee oder Tee? Kann ich Ihnen irgendwie helfen? Womit kann ich Ihnen dienen? Auf Wiedersehen. Bis bald! Ich wünsche Ihnen einen schönen Tag. Alles Gute für die nächste Woche. Ich freue mich auf unser nächstes Treffen am Dienstag. Tschüss! Wir sprechen uns später. Gute Besserung!',
+            '2. Name and age': 'Ich heiße Max Müller. Mein voller Name ist Maximilian. Ich bin vierzehn Jahre alt. Mein Spitzname ist Max. Ich habe am fünften März Geburtstag. Wie alt sind Sie? Dürfte ich nach Ihrem Namen fragen? Ich bin in der neunten Klasse. Er ist sechzehn Jahre alt. Sie ist zwölf Jahre alt. Meine Schwester ist zwanzig. Wir sind Geschwister. Ich kenne ihn seit der Grundschule. Wie schreibt man das? Können Sie Ihren Namen buchstabieren? Ich bin ein Schüler. Sie ist eine Studentin. Wir sind gleich alt. Ich bin älter als mein Bruder. Er ist jünger als ich. Mein Name ist auf der Liste. Sind Sie Herr Schmidt?',
+            '3. Saying when my birthday is': 'Mein Geburtstag ist im Winter, genauer gesagt im Dezember. Ich habe am zehnten Dezember Geburtstag. Ich werde bald fünfzehn Jahre alt. Wann sind Sie geboren? Ist Ihr Geburtstag auch im Sommer? Meine Schwester hat im Frühling Geburtstag, im April. Ich feiere meinen Geburtstag immer mit einer großen Party. Letztes Jahr wurde ich vierzehn. Nächstes Jahr werde ich sechzehn. Ich freue mich schon auf meinen Geburtstag. Ich bin im Jahr 2010 geboren. Mein Sternzeichen ist Schütze. Am Wochenende ist die Feier. Wir werden einen Kuchen backen. Wie alt werden Sie? Ich warte schon lange darauf. Das Datum ist der siebte Mai. Sie feiert ihren Geburtstag im Ausland. Ich bekomme viele Geschenke. Ist das ein runder Geburtstag? Herzlichen Glückwunsch zum Geburtstag!',
+            '4. Saying where I live and am from': 'Ich wohne in der schönen Stadt München. Ich lebe in Bayern, im Süden von Deutschland. Ich komme ursprünglich aus Österreich. Mein Zuhause ist ein kleines Dorf in den Alpen. Woher kommen Sie? Ich bin vor fünf Jahren nach Deutschland gezogen. Meine Familie kommt aus Polen. Ich wohne in der Nähe des Stadtzentrums. Meine Adresse ist die Hauptstraße 5. Wir sind in einer großen Wohnung im vierten Stock. Ich bin ein gebürtiger Berliner. Meine Eltern leben noch in Wien. Wir besuchen sie oft. Ich studiere hier in Köln. Mein Heimatland ist Italien. Wir sprechen zu Hause Italienisch. Die Stadt ist sehr international. Ich bin in der Vorstadt aufgewachsen. Es ist eine ruhige Gegend. Wie lange wohnen Sie schon hier? Ich bin aus den Vereinigten Staaten. Ich wohne in der Schweiz.',
+            '5. Saying where I live [alt]': 'Ich lebe in einer gemütlichen Mietwohnung. Die Wohnung liegt im dritten Stock in einem Altbau. Ich wohne in einer ruhigen Seitenstraße. Das Haus hat insgesamt fünf Stockwerke. Wir haben drei Zimmer und eine Küche. Mein Zimmer ist hell und groß. Es gibt auch einen kleinen Balkon. Die Wohnung liegt in der Nähe eines Parks. Ich wohne nicht weit von der Universität entfernt. Wir haben eine Garage für das Auto. Die Miete ist ziemlich hoch. Ich ziehe bald in ein Einfamilienhaus. Mein Bruder wohnt in einer WG. Ich wohne allein. Die Nachbarn sind sehr freundlich. Ich wohne im Stadtteil Schwabing. Das ist eine schöne Wohngegend. Das Gebäude ist sehr modern. Ich wohne im Erdgeschoss. Hast du ein eigenes Haus? Ich wohne auf dem Land.',
+            '6. School subjects (likes/dislikes)': 'In der Schule habe ich elf verschiedene Fächer. Mein absolutes Lieblingsfach ist Informatik, weil es logisch ist. Ich mag Informatik, weil es sehr nützlich für die Zukunft ist. Ich finde auch Kunst interessant und sehr kreativ. Geschichte mag ich überhaupt nicht, da es viele Daten zum Auswendiglernen gibt. Biologie ist langweilig, weil der Lehrer oft nur liest. Deutsch ist wichtig, aber es ist manchmal schwierig, die Grammatik zu verstehen. Ich hasse Mathematik. Mathe ist kompliziert und ich bekomme immer schlechte Noten. Sport ist toll und macht Spaß. Ich finde Erdkunde relativ einfach. Chemie ist okay, aber die Experimente sind gefährlich. Ich würde lieber mehr Musik haben. Meine Freundin liebt Physik. Mein Notendurchschnitt in Englisch ist sehr gut. Welches Fach magst du am meisten? Ich lerne lieber Fremdsprachen als Naturwissenschaften. Religion ist für mich unnötig. Politik ist mein Hassfach. Ich finde Philosophie sehr anspruchsvoll. Ich bin gut in Französisch.',
+            '7. Freetime (likes/dislikes)': 'Ich spiele sehr gern Basketball in einem Verein. Ich sehe nicht so gern fern, weil es Zeitverschwendung ist. Aber ich höre sehr viel Musik, meistens Pop und Rock. In meiner Freizeit lese ich gerne Fantasy-Bücher. Ich gehe oft mit meinem Hund spazieren. Meine Hobbys sind Kochen und Backen. Ich mag es, neue Rezepte auszuprobieren. Ich treffe mich am Wochenende mit meinen Freunden im Park. Wir fahren zusammen Skateboard. Ich gehe nicht gern ins Fitnessstudio. Ich finde Shopping stressig und langweilig. Magst du lieber drinnen oder draußen sein? Ich verbinge viel Zeit am Computer. Wir spielen Videospiele zusammen. Ich wandere im Sommer in den Bergen. Ich finde Zeichnen entspannend. Ich liebe es, ins Kino zu gehen. Was machst du am liebsten in deiner Freizeit? Ich mag keine lauten Partys. Ich mache gern Yoga.',
+            
+            // Level 2: Personal Details & Description
+            '8. Family members + numbers to 100': 'Ich habe eine Schwester und zwei ältere Brüder. Mein Vater ist vierundfünfzig Jahre alt. Meine Mutter ist neunundvierzig. Meine Schwester ist zwanzig. Wir sind eine große Familie. Ich habe vier Cousins und sechs Cousinen. Mein Opa ist achtig Jahre alt. Meine Oma ist fünfundsiebzig. Meine Tante hat zwei Kinder. Die Zahlen von eins bis hundert sind wichtig. Die Nummer ist sechsundzwanzig. Hundert minus zehn ist neunzig. Er hat zweiunddreißig Euro. Das Haus kostet vierhunderttausend Euro. Sie ist einundfünfzig Jahre alt. Ich habe dreiundzwanzig Freunde eingeladen. Die Uhrzeit ist fünfzehn Uhr dreißig. Es gibt vierzehn Stühle. Die Rechnung beträgt siebenundsiebzig Euro. Wie viele Geschwister hast du?',
+            '9. Describing hair and eyes': 'Meine Mutter hat kurzes schwarzes Haar und wunderschöne braune Augen. Mein Bruder hat lange blonde Locken. Er sieht aus wie ein Surfer. Ich habe glatte, dunkelbraune Haare. Meine Haare sind mittellang. Mein Vater hat graue, kurze Haare. Er trägt eine Brille. Meine Tante hat rote Haare. Sie hat grüne Augen. Ich habe blaue Augen. Sind deine Haare gelockt oder glatt? Er hat einen Bart und einen Schnurrbart. Sie hat sehr lange Wimpern. Ihr Pony ist kurz geschnitten. Ich färbe meine Haare oft. Ihre Augenfarbe ist haselnussbraun. Er hat sehr dicke Augenbrauen. Sie hat eine Glatze. Die Augen meines Hundes sind dunkel und freundlich. Hast du blaue Augen? Sein Haar ist hellbraun.',
+            '10. Talking about my family': 'Mein Opa ist Rentner und meine Tante ist Köchin in einem Restaurant. Wir treffen uns jeden Sonntag zum Mittagessen bei meinen Großeltern. Meine Familie ist mir sehr wichtig. Meine Eltern sind seit fünfundzwanzig Jahren verheiratet. Mein Bruder studiert Ingenieurwesen in Berlin. Meine Schwester arbeitet als Lehrerin. Wir haben auch einen Hund namens Bella. Sie ist ein Teil der Familie. Wir lachen viel zusammen. Mein Vater ist sehr streng, aber auch liebevoll. Meine Mutter ist sehr geduldig. Wir machen oft Ausflüge in die Natur. Mein Cousin lebt in Kanada. Wir telefonieren jeden Monat mit ihm. Ich habe eine sehr enge Beziehung zu meiner Tante. Mein Onkel ist Musiker. Die ganze Familie feiert Weihnachten zusammen. Ich bin Einzelkind. Wir helfen uns gegenseitig. Meine Eltern unterstützen mich immer. Meine Oma backt den besten Kuchen.',
+            '11. Describing people (SEIN, full verb)': 'Mein bester Freund, Luca, ist sehr sportlich und intelligent. Er ist vierzehn Jahre alt und sehr groß. Er trägt immer eine coole, schwarze Jacke und Jeans. Er sieht sehr freundlich aus. Er hat lockige, braune Haare und blaue Augen. Er liest gern Science-Fiction-Bücher. Er spielt oft Fußball im Park. Er hört gerne Rockmusik. Er arbeitet hart für die Schule. Er ist immer pünktlich. Er geht dreimal pro Woche ins Fitnessstudio. Er spricht drei Sprachen fließend. Er mag Pizza. Er kauft neue Schuhe. Er steht früh auf. Er sitzt oft am Computer. Er ist ein guter Zuhörer. Er fährt mit dem Fahrrad zur Schule. Er ist nie unhöflich. Er hilft mir oft bei den Hausaufgaben.',
+            '12. Comparing people': 'Meine Freundin ist älter als ich, aber sie ist nicht so groß. Ich bin größer als sie. Er ist der klügste Schüler in der Klasse, aber ich bin fleißiger. Sie läuft schneller als ihr Bruder. Mein Vater ist älter als meine Mutter. Mein Haus ist kleiner als deins. Der Sommer ist wärmer als der Winter. Mathe ist schwieriger als Sport. Mein Auto ist schneller, aber seines ist bequemer. Wer ist am schnellsten? Sie ist die netteste Person, die ich kenne. Ich habe mehr Geld als du. Er hat weniger Hausaufgaben als wir. Ist der Film besser als das Buch? Dieser Kuchen ist süßer als der andere. Sie ist genauso intelligent wie ihr Cousin. Er ist der stärkste im Team. Sie ist weniger schüchtern als früher. Meine Katze ist dicker als dein Hund.',
+            '13. Describing my teachers': 'Meine Kunstlehrerin ist sehr nett und unglaublich geduldig. Sie erklärt alle Techniken wirklich gut und motiviert uns immer. Sie ist nicht sehr streng. Mein Mathematiklehrer ist sehr alt und sehr erfahren. Er ist manchmal ein bisschen langweilig, aber er weiß viel. Unsere Englischlehrerin ist jung und dynamisch. Sie spricht fließend Englisch und hat viel Humor. Der Chemielehrer ist sehr organisiert und pünktlich. Ich mag meinen Sportlehrer am meisten, weil er fair ist. Er ist immer freundlich und lustig. Die Physiklehrerin ist sehr anspruchsvoll. Sie gibt uns viele Hausaufgaben. Unsere Deutschlehrerin ist sehr gut im Erklären der Grammatik. Welchen Lehrer magst du am liebsten? Sie trägt immer elegante Kleidung. Er ist nicht sehr laut. Sie ist eine tolle Pädagogin. Er ist unfair. Die Lehrerin ist sehr hilfsbereit. Ich finde den Geschichtslehrer langweilig.',
+            
+            // Level 3: Actions and Activities
+            '14. Talking about free time (1st person)': 'In meiner Freizeit gehe ich oft ins Schwimmbad, besonders im Sommer. Ich spiele auch regelmäßig Gitarre in einer Band. Ich lese Fantasy-Bücher, das ist sehr entspannend für mich. Ich treffe mich gerne mit meinen besten Freunden in der Stadt. Wir gehen ins Kino oder ins Café. Ich verbringe viel Zeit im Garten. Ich koche leidenschaftlich gern. Ich gehe dreimal pro Woche zum Fußballtraining. Am Sonntag schlafe ich lange. Ich sehe mir Dokumentarfilme an. Ich fotografiere gern. Ich mache gerne lange Spaziergänge am Fluss. Ich besuche Museen. Ich schreibe Geschichten. Ich chatte mit meinen Online-Freunden. Ich tanze Salsa. Ich lerne Spanisch. Ich male Bilder. Ich mache Hausarbeit. Ich gehe joggen.',
+            '15. Free time (2): SPIELEN, MACHEN, GEHEN': 'Am Nachmittag spiele ich Federball mit meinem Nachbarn im Park. Wir spielen fast jeden Tag zusammen. Ich mache immer zuerst meine Hausaufgaben. Danach gehe ich nach Hause und esse zu Abend. Ich gehe abends oft ins Bett. Er spielt Videospiele mit seinen Freunden. Sie macht gerade einen Kuchen. Wir gehen am Wochenende in die Berge. Gehst du oft einkaufen? Er macht Sport im Fitnessstudio. Sie spielt Klavier. Wir gehen ins Theater. Machst du auch gerne Fotos? Sie geht ins Konzert. Ich spiele Karten mit meiner Familie. Er macht einen Spaziergang. Sie gehen ins Restaurant. Ich mache Musik. Wir spielen Brettspiele. Gehst du in die Bibliothek? Er macht Yoga.',
+            '16. Talking about my daily routine': 'Ich stehe jeden Morgen um halb sieben auf. Zuerst wasche ich mich und putze meine Zähne. Dann ziehe ich mich an und frühstücke Müsli mit Milch. Um sieben Uhr fünfzig gehe ich zur Schule. Der Unterricht beginnt um acht Uhr. Am Mittag esse ich in der Schulkantine. Die Schule endet um vierzehn Uhr. Nach der Schule mache ich meine Hausaufgaben. Um sechzehn Uhr gehe ich zum Fußballtraining. Abends esse ich mit meiner Familie zu Abend. Wir sehen uns die Nachrichten im Fernsehen an. Ich lese ein Buch vor dem Schlafengehen. Ich gehe um zehn Uhr ins Bett. Ich schlafe normalerweise acht Stunden. Am Wochenende ist meine Routine anders. Ich stehe später auf. Ich dusche jeden Tag. Ich kämme meine Haare. Ich gehe mit dem Bus zur Arbeit.',
+            '17. Talking about weekend plans': 'Am Samstag werde ich meine Freunde in der Stadt treffen. Wir wollen zusammen in die Stadt gehen und shoppen. Am Abend gehen wir vielleicht ins Kino, um den neuen Actionfilm zu sehen. Am Sonntag plane ich, lange zu schlafen und dann meine Hausaufgaben zu machen. Ich möchte auch meine Großeltern besuchen und mit ihnen Kaffee trinken. Vielleicht gehe ich am Sonntagnachmittag spazieren. Ich werde viel Zeit im Internet verbringen. Wir haben keine festen Pläne. Ich will mich entspannen. Ich werde ein Buch lesen. Was machst du am Wochenende? Wir wollen zelten gehen. Ich werde ein Museum besuchen. Ich muss mein Zimmer aufräumen. Ich werde Pizza bestellen. Sie will tanzen gehen. Wir sehen uns ein Spiel an. Ich muss lernen.',
+            
+            // Level 4: Food and Travel
+            '18. Talking about food': 'Ich esse sehr gern Pizza und Pasta, besonders Lasagne. Ich mag Fisch nicht so gern. Mein absolutes Lieblingsgericht ist Spaghetti Bolognese. Ich esse das mindestens einmal pro Woche. Zum Frühstück esse ich normalerweise Brot mit Käse und Marmelade. Ich trinke lieber Tee als Kaffee. Ich esse viel Obst, vor allem Äpfel und Bananen. Ich versuche, mich gesund zu ernähren. Ich koche gern Gemüse. Ich bin kein großer Fan von Süßigkeiten. Magst du scharfes Essen? Ich esse oft Salat zum Abendessen. Wir essen selten Fleisch. Ich mag deutsches Essen, besonders Currywurst. Ich esse keine Pilze. Die Portionen sind groß. Ich probiere gerne exotische Gerichte. Ich habe heute Hunger. Ich bin satt. Das schmeckt fantastisch. Ich mag Milchprodukte.',
+            '19. Talking about food (er, sie, es, sie)': 'Er isst viel frisches Gemüse, weil es gesund ist. Sie trinkt jeden Morgen ein großes Glas Wasser. Es schmeckt wunderbar, besonders der Kuchen. Die Kinder essen Eis, wenn es warm ist. Mein Vater isst Fleisch, meine Mutter isst es nicht. Er mag keinen Brokkoli. Sie trinkt Orangensaft. Es ist lecker. Er kocht oft Spaghetti. Sie kauft frische Eier. Es riecht gut. Er isst kein Frühstück. Sie trinkt immer Tee. Es ist zu salzig. Er isst viel Brot. Sie isst ihren Salat. Es ist sehr scharf. Die Hunde essen ihr Futter. Er trinkt nur Milch. Sie essen zusammen. Es ist gut.',
+            '20. ESSEN / TRINKEN (full verbs)': 'Wir essen Brot mit Butter und trinken Saft zum Frühstück. Meine Eltern essen Fleisch, aber ich bin Vegetarier und esse nur Gemüse. Was essen Sie normalerweise zu Mittag? Ich trinke am liebsten Mineralwasser. Er isst einen Apfel als Snack. Sie trinken gerne Wein. Wir essen heute Abend im Restaurant. Ich esse gern Suppe, besonders im Winter. Er trinkt nie Limonade. Sie essen langsam. Wir essen Fisch am Freitag. Ich trinke heiße Schokolade. Sie essen sehr gesund. Er trinkt viel Kaffee. Wir essen alle zusammen. Ich esse mit Stäbchen. Sie trinken immer noch. Er isst zu schnell. Ich esse nicht viel. Wir trinken ein Bier.',
+            '21. My holiday plans': 'Ich fliege im nächsten Sommer nach Spanien, an die Costa del Sol. Ich werde dort am Strand liegen und die Sonne genießen. Ich möchte die berühmten Sehenswürdigkeiten besuchen. Ich werde in einem kleinen Hotel am Meer übernachten. Die Reise dauert etwa vier Stunden. Ich freue mich schon sehr darauf, im Meer zu schwimmen. Ich möchte auch lokale Spezialitäten probieren. Meine Familie kommt mit. Wir planen, zwei Wochen zu bleiben. Wir fahren mit dem Zug in die Berge. Ich werde wandern gehen. Das wird sehr entspannend. Ich besuche meine Tante in London. Ich brauche einen neuen Koffer. Ich muss meinen Reisepass erneuern. Ich buche den Flug morgen. Es wird eine abenteuerliche Reise. Wir mieten ein Auto. Ich muss packen. Ich bleibe zu Hause.',
+
+            // Level 5: New Topics
+            '22. Weather and free time': 'Das Wetter ist heute sonnig und sehr warm. Deshalb spiele ich Tennis im Freien. Wenn es regnet, lese ich drinnen ein Buch oder spiele Brettspiele. Bei starkem Wind gehe ich nicht gerne spazieren. Im Winter, wenn es schneit, fahre ich Ski. Bei Nebel bleibe ich zu Hause und sehe fern. Die Sonne scheint, also gehen wir schwimmen. Die Temperatur beträgt zwanzig Grad. Es ist bewölkt, aber trocken. Ich hoffe, morgen wird es besser. Ich ziehe eine Jacke an, weil es kalt ist. Ich mag das Gewitter nicht. Es ist zu heiß, um zu joggen. Wir machen ein Picknick, da das Wetter perfekt ist. Es wird heute Nachmittag regnen. Wie ist das Wetter bei dir? Ich ziehe meine Gummistiefel an. Der Himmel ist blau. Es ist windig. Ich bleibe drinnen.',
+            '23. Daily routine and activities': 'Ich stehe pünktlich um sieben Uhr auf. Zuerst frühstücke ich ein Müsli mit Joghurt und Beeren. Um neun Uhr fangen die Schulstunden an. Ich lerne bis zum Mittagessen. Am Nachmittag erledige ich meine Hausaufgaben. Um sechzehn Uhr gehe ich zum Sporttraining. Ich komme um halb sieben nach Hause zurück. Wir essen gemeinsam zu Abend. Nach dem Abendessen ruhe ich mich aus. Ich sehe eine Stunde fern. Um zehn Uhr gehe ich ins Bett. Ich lese noch zwanzig Minuten. Am Wochenende stehe ich später auf. Ich gehe mit meinem Hund spazieren. Ich besuche meine Freunde. Ich mache Musik. Ich fahre mit dem Bus zur Schule. Der Unterricht ist interessant. Ich lerne gerne neue Dinge. Ich putze mir die Zähne. Ich dusche.',
+            '24. Daily routine and activities (no inversion)': 'Morgens stehe ich um sieben Uhr auf. Ich putze mir die Zähne und wasche mein Gesicht. Ich gehe zur Schule um acht Uhr. Ich fange mit dem Lernen an. Ich esse in der Pause einen Apfel. Ich trinke ein Glas Wasser. Nachmittags mache ich meine Hausaufgaben. Ich sehe fern, weil ich müde bin. Ich treffe meine Freunde danach. Ich spiele Fußball mit ihnen. Abends esse ich mit meiner Familie. Ich lese ein Buch vor dem Schlafengehen. Ich gehe um elf ins Bett. Ich schlafe sofort ein. Ich stehe am Wochenende später auf. Ich ruhe mich aus. Ich koche mein Abendessen. Ich höre Musik. Ich spiele Gitarre. Ich gehe spazieren. Ich trinke Tee.',
+            '25. Talking about what I do at home': 'Zu Hause sehe ich abends gerne fern. Ich höre oft Musik in meinem Zimmer. Ich muss auch mein Zimmer aufräumen und staubsaugen. Ich helfe meiner Mutter beim Kochen in der Küche. Ich spiele Videospiele auf der Konsole. Ich lese Bücher auf dem Sofa. Ich lerne für die Schule. Ich telefoniere mit meinen Freunden. Ich gehe früh ins Bett. Ich wasche das Geschirr nach dem Essen. Ich gieße die Blumen im Wohnzimmer. Ich füttere unsere Katze. Ich entspanne mich gerne im Garten. Ich surfe im Internet. Ich mache die Wäsche. Ich putze das Bad. Ich schreibe E-Mails. Ich repariere Dinge. Ich mache Yoga. Ich schlafe.',
+            '26. Talking about the clothing I wear': 'Heute trage ich eine blaue Jeans und ein bequemes, weißes T-Shirt. Im Winter ziehe ich immer eine dicke, warme Jacke an. Ich mag sportliche Schuhe am liebsten. Ich brauche einen Pullover, weil es kalt ist. Meine Lieblingsfarbe für Kleidung ist grün. Ich habe auch eine rote Mütze. Ich trage selten einen Anzug. Ich muss meine Socken wechseln. Das Kleid ist sehr elegant. Die Hose ist zu kurz. Die Schuhe passen gut. Ich ziehe meinen Mantel an. Ich mag bequeme Kleidung. Ich kaufe neue Kleider. Der Rock ist hübsch. Die Krawatte ist zu eng. Ich trage einen Schal. Ich ziehe mich warm an. Mein Hemd ist blau.',
+            '27. My weekend plans - food and leisure': 'Am Samstag werde ich zuerst Pizza backen, vielleicht mit Pilzen und Salami. Am Sonntag besuchen wir einen großen Freizeitpark in der Nähe. Wir werden die Achterbahnen fahren. Am Freitagabend gehen wir ins italienische Restaurant. Ich werde Spaghetti Carbonara essen. Ich möchte auch ein bisschen wandern gehen. Am Sonntag mache ich einen Salat. Ich werde einen Film auf Netflix sehen. Meine Freunde kommen zum Grillen. Ich kaufe das Fleisch und das Gemüse. Wir spielen Volleyball im Park. Das Wetter soll gut werden. Ich werde ausschlafen. Ich räume die Küche auf. Wir gehen ins Konzert. Ich trinke ein Glas Wein. Ich lese ein Buch. Ich gehe ins Museum. Ich schlafe lange. Ich mache Fotos.',
+            
+            // Level 6: Location and Environment
+            '28. Saying where I live [alt 2]': 'Ich wohne in einem kleinen, ruhigen Dorf in der Nähe von Hamburg. Mein Haus ist alt, aber sehr gemütlich und hat einen großen Garten. Es ist ein Einfamilienhaus. Wir haben drei Schlafzimmer. Der Garten ist groß und schön. Die Nachbarn sind sehr nett und hilfsbereit. Ich wohne seit zehn Jahren hier. Die Gegend ist ländlich. Die Luft ist sehr frisch. Ich vermisse die Stadt manchmal. Die Busverbindung ist schlecht. Das Dorf hat eine kleine Bäckerei und eine Kirche. Ich mag die Ruhe hier. Ich lebe am Stadtrand. Das Haus ist modern. Wir haben einen Balkon. Die Wohnung ist teuer. Ich wohne im Süden. Die Miete ist günstig. Ich ziehe um.',
+            '29. What can I do in my neighborhood': 'In meiner Nachbarschaft kann man im großen Park spazieren gehen. Man kann auch im gemütlichen Café "Zum Glück" einen Kaffee trinken. Es gibt ein kleines Kino, wo man Filme sehen kann. Man kann im Supermarkt Lebensmittel einkaufen. Es gibt einen Spielplatz für Kinder. Man kann in der Bibliothek Bücher ausleihen. Man kann im Fitnessstudio trainieren. Man kann im Restaurant zu Mittag essen. Man kann mit dem Bus in die Stadt fahren. Man kann die historischen Gebäude besichtigen. Man kann auf dem Markt frisches Gemüse kaufen. Man kann die Natur genießen. Man kann Freunde treffen. Man kann ins Schwimmbad gehen. Man kann in die Kirche gehen. Man kann die Post abholen. Man kann Blumen kaufen. Man kann Sport machen. Man kann sich entspannen.',
+            '30. What I like to do in my neighborhood': 'Ich mag es, ins kleine Programmkino zu gehen. Ich gehe oft mit meinen Freunden in die Bäckerei, um Brezeln zu kaufen. Ich verbringe gerne Zeit im Park, um zu lesen oder zu entspannen. Ich mag es nicht, im Supermarkt einzukaufen, weil es immer so voll ist. Ich gehe gern in die Buchhandlung, um neue Romane zu finden. Ich fahre gerne mit dem Fahrrad am Fluss entlang. Ich mag es, neue Cafés auszuprobieren. Ich gehe nicht gern in die Disco. Ich besuche oft den Wochenmarkt. Ich treffe meine Freunde im Jugendzentrum. Ich mag es, im Park zu joggen. Ich esse gern Eis in der Eisdiele. Ich mag die Ruhe am Abend. Ich gehe zum Friseur. Ich trinke gerne Kaffee. Ich mag es, draußen zu sein. Ich gehe ins Fitnessstudio. Ich mag die alten Häuser. Ich gehe gerne einkaufen. Ich mag das.',
+            '31. Describing my street': 'Meine Straße, die Schillerstraße, ist sehr ruhig und hat wenig Verkehr. Es gibt viele Bäume und kleine, hübsche Einfamilienhäuser. Die Autos fahren langsam, was sehr sicher ist. Meine Straße ist nicht sehr lang. Es gibt keine Geschäfte, nur Wohnhäuser. Der Gehweg ist breit und ideal zum Spazierengehen. Die Straße ist sehr sauber. Nachts ist es sehr dunkel. Am Ende der Straße ist ein Kinderspielplatz. Die Häuser sind alle alt, aber gut gepflegt. Die Straße ist sehr beliebt bei Familien. Es ist eine Sackgasse. Ich mag die Architektur hier. Im Herbst gibt es viele bunte Blätter. Die Beleuchtung ist gut. Die Straße ist asphaltiert. Es gibt viele Blumen. Die Müllabfuhr kommt am Dienstag. Ich mag meine Straße.',
+            '32. Describing my home and furniture': 'Mein Haus hat drei Schlafzimmer, zwei Badezimmer und ein großes, helles Wohnzimmer. Im Wohnzimmer steht ein bequemes, graues Sofa und ein großer Fernseher. In der Küche haben wir einen modernen Herd und einen großen Kühlschrank. Mein Bett ist sehr weich und ich schlafe gut darin. Im Flur steht ein Schuhschrank. Wir haben viele Bilder an den Wänden. Auf dem Boden liegt ein großer Teppich. Mein Schreibtisch ist aus Holz und sehr stabil. Ich habe einen Kleiderschrank in meinem Zimmer. Die Küche ist neu. Das Bad ist klein, aber sauber. Ich habe einen Sessel. Wir haben viele Bücherregale. Der Esstisch ist groß. Die Stühle sind bequem. Ich brauche eine neue Lampe. Die Vorhänge sind rot. Ich mag mein Zuhause. Es ist gemütlich.',
+            '33. What I did in my neighborhood': 'Letzte Woche habe ich im neuen italienischen Restaurant gegessen. Das Essen war köstlich. Ich bin auch zum Markt gegangen und habe frisches Obst gekauft. Am Samstag habe ich meinen Freund im Park getroffen. Wir haben Fußball gespielt. Ich bin mit dem Bus in die Stadt gefahren. Ich habe in der Bibliothek ein Buch ausgeliehen. Ich habe meine Großeltern besucht. Ich habe in einem Café einen Kuchen gegessen. Ich habe meine Hausaufgaben in Ruhe gemacht. Ich war im Fitnessstudio. Ich habe die Blumen gegossen. Ich habe einen Spaziergang gemacht. Ich habe Musik gehört. Ich habe ein Geschenk gekauft. Ich habe ferngesehen. Ich habe mein Zimmer aufgeräumt. Ich habe geschlafen. Ich habe das Auto gewaschen. Ich habe gekocht.',
+            
+            // Level 7: Past, Future, and Opinions
+            '34. Next weekend (free time + opinions)': 'Nächstes Wochenende möchte ich unbedingt Mountainbike fahren, wenn das Wetter mitspielt. Ich denke, das wird sehr spannend und aufregend sein. Ich möchte auch ein neues Brettspiel mit meiner Familie spielen. Ich finde, das ist eine gute Möglichkeit, Zeit miteinander zu verbringen. Am Sonntag gehe ich vielleicht ins Museum. Ich glaube, das wird sehr lehrreich sein. Ich werde bestimmt meinen besten Freund besuchen. Er wird sich freuen. Ich möchte ausschlafen. Ich werde mein Zimmer aufräumen. Ich finde, Aufräumen ist langweilig, aber notwendig. Ich werde für die Deutschprüfung lernen. Das wird anstrengend sein. Ich hoffe, es wird lustig. Ich werde mit dem Zug fahren. Ich denke, es wird toll. Ich werde backen. Ich freue mich darauf. Ich will entspannen. Ich werde spazieren gehen. Ich plane eine Party. Ich glaube, das wird gut. Ich will schwimmen gehen.',
+            '35. Last weekend (free time + opinions)': 'Letztes Wochenende habe ich den ganzen Tag Computerspiele gespielt. Das war total langweilig und ich habe es bereut. Ich bin am Samstagabend ins Kino gegangen. Der Film war fantastisch, meiner Meinung nach der beste des Jahres. Am Sonntag habe ich meine Oma besucht. Das war sehr nett und gemütlich. Ich habe meine Hausaufgaben am Freitagnachmittag gemacht. Das war sehr stressig. Ich bin spazieren gegangen. Ich habe viel geschlafen. Das war notwendig. Ich habe einen Kuchen gebacken. Er war lecker. Ich war einkaufen. Das war ermüdend. Ich habe ferngesehen. Es war langweilig. Ich habe gelesen. Es war interessant. Ich habe meine Freunde getroffen. Es war lustig. Ich habe gelernt. Es war anstrengend. Ich habe das Auto gewaschen. Ich war im Park.',
+            '36. Last weekend vs next weekend': 'Letztes Wochenende war ich faul, ich habe nur ferngesehen und Pizza gegessen. Nächstes Wochenende werde ich aktiv sein und viel Sport machen. Ich will schwimmen gehen und Tennis spielen. Letztes Wochenende war das Wetter schlecht, aber nächstes Wochenende wird es sonnig. Letztes Mal habe ich meine Freunde nicht getroffen. Nächstes Mal besuche ich sie. Letztes Wochenende war langweilig, aber das nächste wird bestimmt spannend. Ich habe am letzten Wochenende viel geschlafen. Nächstes Wochenende werde ich früh aufstehen. Ich habe kein Geld ausgegeben. Nächstes Wochenende gehe ich shoppen. Letztes Wochenende war ich zu Hause. Nächstes Wochenende bin ich unterwegs. Ich habe mich gelangweilt. Ich werde Spaß haben. Ich war müde. Ich bin energiegeladen. Ich habe gelesen. Ich werde kochen. Ich war faul. Ich bin motiviert.',
+            '37. Making after school plans': 'Nach der Schule gehe ich sofort zum Sporttraining, weil es um vier Uhr beginnt. Danach muss ich für die Deutschprüfung lernen, die nächste Woche ist. Ich möchte auch meine Freundin Lisa treffen, um über das Wochenende zu sprechen. Wir können zusammen einen Kaffee trinken. Ich muss zuerst meine Hausaufgaben machen. Ich bin um fünfzehn Uhr fertig mit der Schule. Ich werde um halb sechs zu Hause sein. Ich rufe dich später an. Was machst du nach der Schule? Lass uns ins Kino gehen. Wir könnten ins Fitnessstudio gehen. Ich habe keine Pläne. Ich muss kochen. Ich fahre mit dem Bus. Ich kann dich abholen. Ich sehe fern. Ich muss einkaufen gehen. Ich will mich entspannen. Ich muss lernen. Ich gehe nach Hause. Lass uns treffen.',
+            
+            // --- NEW IB Themes and Subthemes ---
+            // Identities
+            'IB: Identities - Lifestyles': 'der Lebensstil. die Gewohnheit. die Ernährung. die Work-Life-Balance. das Wohlbefinden. die Freizeitaktivität. die Routine. der Konsum. das Einkommen. die Flexibilität. das minimalistische Leben.',
+            'IB: Identities - Health and Wellbeing': 'die Gesundheit. die Vorsorge. die Bewegung. die Ernährung. die psychische Gesundheit. die Entspannung. der Schlaf. die Krankheit. das Krankenhaus. die Impfung. das Fitnessstudio. das Wohlbefinden.',
+            'IB: Identities - Convictions and values': 'die Überzeugung. die Werte. die Moral. die Ethik. die Religion. die Politik. die Toleranz. die Meinungsfreiheit. die Gerechtigkeit. die Verantwortung. der Idealismus.',
+            'IB: Identities - Subcultures': 'die Jugendkultur. die Szene. der Stil. die Musikrichtung. die Kleidung. die Zugehörigkeit. die Gemeinschaft. das Tattoo. der Aktivismus. die soziale Norm. die Gruppendynamik.',
+            'IB: Identities - Language and Identity': 'die Muttersprache. die Zweisprachigkeit. der Dialekt. die Kommunikation. die Identität. der Akzent. die Fremdsprache. die Verständigung. die Mehrsprachigkeit. die Sprachbarriere. die kulturelle Identität.',
+
+            // Experiences
+            'IB: Experiences - Hobbies': 'das Hobby. die Leidenschaft. die Freizeit. das Sammeln. das Kochen. das Wandern. das Lesen. der Sportverein. die Entspannung. die Kreativität. die Sammelfigur. die Musik.',
+            'IB: Experiences - Vacation and Travel': 'die Reise. der Urlaub. das Flugzeug. die Unterkunft. die Sehenswürdigkeit. das Abenteuer. der Strand. die Berge. der Reisepass. das Reiseziel. das Gepäck.',
+            'IB: Experiences - Life story': 'die Kindheit. die Jugend. die Ausbildung. die Karriere. die Erinnerung. die Geburt. der Meilenstein. die Herausforderung. die Erfahrung. das Lebensereignis. die Vergangenheit.',
+            'IB: Experiences - Customs and traditions': 'der Brauch. die Tradition. das Fest. das Weihnachten. die Feier. die Hochzeit. das Neujahr. die Gewohnheit. die kulturelle Praxis. der Jahrestag. die lokale Sitte.',
+            'IB: Experiences - Migration': 'die Migration. die Flucht. der Flüchtling. die Integration. die Grenze. die Heimat. das Exil. die Staatsbürgerschaft. die Arbeitserlaubnis. die kulturelle Anpassung. die Herkunft.',
+
+            // Human Ingenuity
+            'IB: Human Ingenuity - Entertainment': 'die Unterhaltung. der Film. das Theater. das Konzert. die Serie. das Videospiel. die Freizeit. die Musik. die Bühne. der Zuschauer. das Streaming. der Kabarettist.',
+            'IB: Human Ingenuity - Artistic expression': 'die Kunst. das Gemälde. die Skulptur. die Literatur. die Musik. die Kreativität. der Künstler. die Ausstellung. das Gedicht. der Ausdruck. das Meisterwerk.',
+            'IB: Human Ingenuity - Communication and Media': 'die Kommunikation. die sozialen Medien. die Zeitung. die Nachrichten. die Presse. das Internet. das Smartphone. die Information. die Werbung. der Journalist. die Meinungsbildung.',
+            'IB: Human Ingenuity - Technology': 'die Technologie. das Gerät. die Digitalisierung. die künstliche Intelligenz. die Innovation. die Robotik. der Computer. das Internet. die Programmierung. die App. die Zukunft.',
+            'IB: Human Ingenuity - Scientific innovation': 'die Wissenschaft. die Forschung. die Entdeckung. die Erfindung. das Experiment. das Labor. die Theorie. die Innovation. der Fortschritt. die Biologie. die Medizin.',
+
+            // Social Organization
+            'IB: Social Organization - Social Relations': 'die sozialen Beziehungen. die Freundschaft. die Familie. der Konflikt. die Liebe. die Ehe. die Nachbarschaft. die Kommunikation. der Zusammenhalt. die Empathie. die soziale Gruppe.',
+            'IB: Social Organization - Community': 'die Gemeinschaft. die Nachbarschaft. das Dorf. die Stadt. die Zusammenarbeit. das Ehrenamt. die lokale Politik. die soziale Verantwortung. die Infrastruktur. das Vereinsleben. das Quartier.',
+            'IB: Social Organization - Social engagement': 'das Engagement. die Freiwilligenarbeit. der Aktivismus. die Demonstration. die Spende. die Politik. die Wohltätigkeit. die Initiative. die Beteiligung. der Umweltschutz. die Hilfsbereitschaft.',
+            'IB: Social Organization - Education': 'die Bildung. die Schule. die Universität. das Studium. die Prüfung. die Hausaufgaben. der Lehrer. die Noten. der Stundenplan. die Ausbildung. das Wissen.',
+            'IB: Social Organization - World of work': 'die Arbeit. der Beruf. die Karriere. der Chef. der Lohn. die Arbeitszeit. die Kündigung. die Bewerbung. die Wirtschaft. die Industrie. die Berufswahl. der Arbeitsplatz.',
+
+            // Sharing the planet
+            'IB: Sharing the planet - Environment': 'die Umwelt. der Klimawandel. der Naturschutz. die Verschmutzung. der Müll. die Nachhaltigkeit. die erneuerbaren Energien. die Tierwelt. die CO2-Emissionen. das Ökosystem. die globale Erwärmung.',
+            'IB: Sharing the planet - Human Rights': 'die Menschenrechte. die Gleichheit. die Freiheit. die Gerechtigkeit. die Würde. die Diskriminierung. die Verfassung. die UNO. die Meinungsfreiheit. das Wahlrecht. die Gleichberechtigung.',
+            'IB: Sharing the planet - Peace and conflict': 'der Frieden. der Konflikt. der Krieg. die Diplomatie. die Sicherheit. die Armee. die Verhandlung. die Waffe. die Gewalt. der Wiederaufbau. die internationale Zusammenarbeit.',
+            'IB: Sharing the planet - Globalization': 'die Globalisierung. der Welthandel. die Vernetzung. die kulturelle Vielfalt. die internationale Politik. die Wirtschaft. die Kommunikation. die Migration. der Konsum. die Einheit. die weltweite Herausforderung.',
+        };
+        // --- END OF PRESET TOPICS ---
+
+        // Data structure for UI grouping
+        const topicGroups = {
+            'German Basics & Personal Details (Topics 1-13)': [
+                '1. Greetings (EPI register routine)', '2. Name and age', '3. Saying when my birthday is', '4. Saying where I live and am from', '5. Saying where I live [alt]', '6. School subjects (likes/dislikes)', '7. Freetime (likes/dislikes)', '8. Family members + numbers to 100', '9. Describing hair and eyes', '10. Talking about my family', '11. Describing people (SEIN, full verb)', '12. Comparing people', '13. Describing my teachers',
+            ],
+            'Actions, Food, Travel & Opinions (Topics 14-37)': [
+                '14. Talking about free time (1st person)', '15. Free time (2): SPIELEN, MACHEN, GEHEN', '16. Talking about my daily routine', '17. Talking about weekend plans', '18. Talking about food', '19. Talking about food (er, sie, es, sie)', '20. ESSEN / TRINKEN (full verbs)', '21. My holiday plans', '22. Weather and free time', '23. Daily routine and activities', '24. Daily routine and activities (no inversion)', '25. Talking about what I do at home', '26. Talking about the clothing I wear', '27. My weekend plans - food and leisure', '28. Saying where I live [alt 2]', '29. What can I do in my neighborhood', '30. What I like to do in my neighborhood', '31. Describing my street', '32. Describing my home and furniture', '33. What I did in my neighborhood', '34. Next weekend (free time + opinions)', '35. Last weekend (free time + opinions)', '36. Last weekend vs next weekend', '37. Making after school plans',
+            ],
+            'IB Theme: Identities': [
+                'IB: Identities - Lifestyles', 'IB: Identities - Health and Wellbeing', 'IB: Identities - Convictions and values', 'IB: Identities - Subcultures', 'IB: Identities - Language and Identity',
+            ],
+            'IB Theme: Experiences': [
+                'IB: Experiences - Hobbies', 'IB: Experiences - Vacation and Travel', 'IB: Experiences - Life story', 'IB: Experiences - Customs and traditions', 'IB: Experiences - Migration',
+            ],
+            'IB Theme: Human Ingenuity': [
+                'IB: Human Ingenuity - Entertainment', 'IB: Human Ingenuity - Artistic expression', 'IB: Human Ingenuity - Communication and Media', 'IB: Human Ingenuity - Technology', 'IB: Human Ingenuity - Scientific innovation',
+            ],
+            'IB Theme: Social Organization': [
+                'IB: Social Organization - Social Relations', 'IB: Social Organization - Community', 'IB: Social Organization - Social engagement', 'IB: Social Organization - Education', 'IB: Social Organization - World of work',
+            ],
+            'IB Theme: Sharing the planet': [
+                'IB: Sharing the planet - Environment', 'IB: Sharing the planet - Human Rights', 'IB: Sharing the planet - Peace and conflict', 'IB: Sharing the planet - Globalization',
+            ]
+        };
+
+
+        async function generateActivity(maxRetries = 5) {
+            const inputElement = document.getElementById('german-text');
+            const activityTypeElement = document.getElementById('activity-type');
+            const outputDiv = document.getElementById('output');
+            const generateButton = document.getElementById('generate-btn');
+            const showSolutionBtn = document.getElementById('show-solution-btn');
+            const solutionContainer = document.getElementById('solution-container');
+
+            const textInput = inputElement.value.trim();
+            const activityType = activityTypeElement.value;
+
+            if (!textInput || activityType === "") {
+                outputDiv.innerHTML = '<div class="text-red-500 p-4 rounded-lg bg-red-100 border border-red-200">Please enter some German text and select an activity type.</div>';
+                // Reset solution visibility
+                showSolutionBtn.classList.add('hidden');
+                solutionContainer.classList.add('hidden');
+                return;
+            }
+
+            // Disable button and show loading
+            generateButton.disabled = true;
+            generateButton.innerHTML = `<svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Generating...`;
+            outputDiv.innerHTML = '<p class="text-center text-gray-500 mt-4">Generating activity...</p>';
+            
+            showSolutionBtn.classList.add('hidden');
+            solutionContainer.classList.add('hidden');
+
+            const userQuery = `Input Topic/Text: "${textInput}"
+            Activity Type: ${activityType}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: jsonSchema
+                }
+            };
+
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (response.ok) {
+                        const result = await response.json();
+                        const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                        
+                        if (jsonText) {
+                            try {
+                                const data = JSON.parse(jsonText);
+                                displayResults(data);
+                                return; // Success
+                            } catch (e) {
+                                console.error("Could not parse the generated JSON content:", e);
+                                throw new Error("Could not parse the generated JSON content. Trying again.");
+                            }
+                        } else {
+                            throw new Error("API returned an empty or malformed text response.");
+                        }
+                    } else if (response.status === 429) {
+                        // Rate limit hit, apply exponential backoff
+                        const delay = Math.pow(2, i) * 1000 + (Math.random() * 500); // 1s, 2s, 4s, 8s, 16s + jitter
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue; // Retry
+                    } else {
+                        throw new Error(`API Error: ${response.status} ${response.statusText}`);
+                    }
+                } catch (error) {
+                    console.error("Fetch attempt failed:", error);
+                    if (i === maxRetries - 1) {
+                        displayError(`Failed to generate activity after ${maxRetries} attempts. Error: ${error.message}`);
+                    }
+                }
+            }
+        }
+
+        function displayResults(data) {
+            const outputDiv = document.getElementById('output');
+            const showSolutionBtn = document.getElementById('show-solution-btn');
+            const solutionContainer = document.getElementById('solution-container');
+
+            // Convert raw markdown strings into displayable HTML
+            // This is a basic conversion; actual markdown rendering requires a library, but this handles headers and lists for simple output
+            const formatMarkdown = (text) => {
+                let html = text.replace(/## (.*)/g, '<h3>$1</h3>'); // Simple H2 to H3 conversion for section headers
+                html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>'); // Bold text
+                html = html.replace(/\* (.*)/g, '<li>$1</li>'); // Unordered lists
+                html = html.replace(/\n\d+\. (.*)/g, '<br/>$1'); // Handle numbered lists (basic line break)
+                
+                // Wrap in a div to prevent list bleeding and apply pre-wrap
+                return `<div class="whitespace-pre-wrap">${html}</div>`;
+            };
+
+            outputDiv.innerHTML = `
+                <div class="space-y-6">
+                    <div>
+                        <h3 class="text-xl font-semibold mb-2 text-gray-700">Instructions</h3>
+                        <p class="p-4 bg-yellow-50 text-yellow-800 rounded-lg whitespace-pre-wrap border border-yellow-200">${data.instructions}</p>
+                    </div>
+                    <div>
+                        <h3 class="text-xl font-semibold mb-2 text-gray-700">Activity</h3>
+                        <div class="p-4 bg-gray-50 border border-gray-200 rounded-lg text-lg">
+                            ${formatMarkdown(data.activity)}
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Setup solution display
+            solutionContainer.innerHTML = `<h3 class="text-xl font-semibold mb-2 text-gray-700">Solution/Answer Key</h3>
+                                          <div class="p-4 bg-green-50 text-green-800 border-l-4 border-green-400 rounded-lg text-lg">
+                                            ${formatMarkdown(data.solution)}
+                                          </div>`;
+            solutionContainer.classList.add('hidden');
+            showSolutionBtn.classList.remove('hidden');
+            showSolutionBtn.textContent = 'Show Solution'; // Reset button text
+
+            showSolutionBtn.onclick = () => {
+                solutionContainer.classList.toggle('hidden');
+                if (solutionContainer.classList.contains('hidden')) {
+                    showSolutionBtn.textContent = 'Show Solution';
+                    showSolutionBtn.classList.remove('bg-gray-500', 'hover:bg-gray-600');
+                    showSolutionBtn.classList.add('bg-green-500', 'hover:bg-green-600');
+                } else {
+                    showSolutionBtn.textContent = 'Hide Solution';
+                    showSolutionBtn.classList.remove('bg-green-500', 'hover:bg-gray-600');
+                    showSolutionBtn.classList.add('bg-gray-500', 'hover:bg-gray-600');
+                }
+            };
+        }
+
+        function displayError(message) {
+            const outputDiv = document.getElementById('output');
+            outputDiv.innerHTML = `<div class="text-red-600 bg-red-100 p-4 rounded-lg border border-red-200">${message}</div>`;
+        }
+        
+        // --- UI Setup ---
+        window.onload = () => {
+            const generateButton = document.getElementById('generate-btn');
+            const topicSelector = document.getElementById('topic-selector');
+            const inputElement = document.getElementById('german-text');
+
+            generateButton.addEventListener('click', generateActivity);
+
+            // Populate topic selector using the structured topicGroups
+            Object.keys(topicGroups).forEach(groupName => {
+                const optgroup = document.createElement('optgroup');
+                optgroup.label = groupName;
+                
+                topicGroups[groupName].forEach(topicKey => {
+                    const option = document.createElement('option');
+                    option.value = topicKey;
+                    option.textContent = topicKey;
+                    optgroup.appendChild(option);
+                });
+                topicSelector.appendChild(optgroup);
+            });
+
+            // Handle topic selection
+            topicSelector.addEventListener('change', (e) => {
+                const selectedTopic = e.target.value;
+                if (selectedTopic in presetTopics) {
+                    inputElement.value = presetTopics[selectedTopic];
+                }
+            });
+
+            // Set initial default text (Topic 16 is a good starting point)
+            const defaultTopic = '16. Talking about my daily routine';
+            topicSelector.value = defaultTopic;
+            inputElement.value = presetTopics[defaultTopic];
+            
+            // Initial UI reset
+            generateButton.disabled = false;
+            generateButton.innerHTML = 'Generate Activity';
+            document.getElementById('show-solution-btn').classList.add('hidden');
+        };
+
+        // Function to reset loading state (called at end of generation process)
+        function resetLoadingState() {
+            const generateButton = document.getElementById('generate-btn');
+            
+            generateButton.disabled = false;
+            generateButton.innerHTML = 'Generate Activity';
+        }
+
+        // Intercept displayResults and displayError to ensure loading state is reset
+        const originalDisplayResults = displayResults;
+        displayResults = (data) => {
+            originalDisplayResults(data);
+            resetLoadingState();
+        };
+
+        const originalDisplayError = displayError;
+        displayError = (message) => {
+            originalDisplayError(message);
+            resetLoadingState();
+        };
+
+    </script>
+</head>
+<body class="p-4 md:p-8 min-h-screen bg-gray-100">
+
+    <div class="max-w-4xl mx-auto space-y-8">
+        <header class="text-center py-6">
+            <h1 class="text-4xl font-bold text-gray-800">🇩🇪 German Lesson Builder</h1>
+            <p class="text-gray-500 mt-2">Generate tailored German teaching materials using AI.</p>
+        </header>
+
+        <!-- Input Card -->
+        <div class="card p-6 md:p-8">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">1. Provide Source Text</h2>
+
+            <div class="mb-4">
+                <label for="topic-selector" class="block text-sm font-medium text-gray-600 mb-2">Select a Preset Topic (62 options, including IB themes):</label>
+                <select id="topic-selector" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 appearance-none bg-white">
+                    <option value="" disabled>-- Select Topic --</option>
+                </select>
+            </div>
+
+            <label for="german-text" class="block text-sm font-medium text-gray-600 mb-2">Or paste your own German text/sentences here:</label>
+            <textarea id="german-text" rows="5" class="w-full p-3 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500" placeholder="e.g., Mein Name ist Max. Ich wohne in Berlin."></textarea>
+            
+            <h2 class="text-2xl font-semibold mt-6 mb-4 text-gray-700">2. Choose Activity Type</h2>
+            <select id="activity-type" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 appearance-none bg-white">
+                <option value="" disabled selected>-- Select an Activity Type --</option>
+                <optgroup label="Skills Practice (10+ Examples)">
+                    <option value="Word Gap Fill">Word Gap Fill (Vocabulary/Grammar)</option>
+                    <option value="Chunk Gap Fill">Chunk Gap Fill (Phrases/Fixed Expressions)</option>
+                    <option value="Missing Letters">Missing Letters (Spelling/Nouns)</option>
+                    <option value="Sentence Scramble">Sentence Scramble (Word Order/Syntax)</option>
+                    <option value="Translation (German to English)">Translation (German to English)</option>
+                    <option value="Sentence Builder">Sentence Builder (Component Assembly)</option>
+                </optgroup>
+                <optgroup label="Lesson Builder (Text, Vocab, Q&A)">
+                    <option value="A1 Text Builder">A1 Text Builder (Beginner Lesson)</option>
+                    <option value="A2 Text Builder">A2 Text Builder (Intermediate Lesson)</option>
+                </optgroup>
+            </select>
+
+            <button id="generate-btn" class="btn-primary w-full mt-6 py-3 px-4 rounded-xl font-bold text-lg focus:outline-none focus:ring-4 focus:ring-blue-300" onclick="generateActivity()">
+                Generate Activity
+            </button>
+        </div>
+
+        <!-- Output Card -->
+        <div class="card p-6 md:p-8" id="results-card">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">3. Generated Material</h2>
+            
+            <div id="output" class="min-h-[100px]">
+                <p class="text-gray-500">Your generated activity will appear here once you click 'Generate Activity'. Try Topic 16 and 'A1 Text Builder'!</p>
+            </div>
+            
+            <button id="show-solution-btn" class="hidden mt-4 py-2 px-4 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-300">
+                Show Solution
+            </button>
+            
+            <div id="solution-container" class="mt-4 hidden">
+                <!-- Solution will be injected here -->
+            </div>
+        </div>
+
+    </div>
+
+</body>
+</html>
